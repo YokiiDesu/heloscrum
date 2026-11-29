@@ -350,3 +350,31 @@ test('interrupt and turn completion cancel questions without fabricating user an
     }finally{await f.close();}
   }
 });
+
+test('Codex MCP elicitation tool approvals surface as structured requests and obey shared approval rules',async()=>{
+  const f=await fixture();try{
+    const s=await f.p.structured.start(f.task);await f.p.structured.prompt(f.task.pane,'Submit adversarial tests');
+    f.p.data.project=f.root;f.p.collaboration=new Collaboration(f.p);
+    // Simulate a running MCP tool call on heloscrum so elicitation recovers exact tool/args even when _meta omits them.
+    f.server.notify('item/started',{threadId:s.id,turnId:s.turnId,item:{type:'mcpToolCall',id:'mcp-1',server:'heloscrum',tool:'invoke_tool',arguments:{name:'work_adversarial_submit',input:{planId:'p1'}},status:'inProgress'}});
+    await f.settle();
+    f.server.request(960,'mcpServer/elicitation/request',{threadId:s.id,turnId:s.turnId,serverName:'heloscrum',mode:'form',message:'Allow heloscrum to call invoke_tool?',requestedSchema:{type:'object',properties:{}},_meta:{codex_approval_kind:'mcp_tool_call',persist:['session']}});
+    await until(()=>s.status==='blocked','MCP elicitation approval should block');
+    const pending=f.p.structured.request(f.task.pane);
+    assert.equal(pending.pending,true);
+    assert.equal(pending.request.type,'tool-approval');
+    assert.equal(pending.request.tool.server,'heloscrum');
+    assert.equal(pending.request.tool.name,'invoke_tool');
+    assert.deepEqual(pending.request.options.map(o=>o.id),['allow','allow-session','deny']);
+    // Shared approval rules recognize unwrapped work_adversarial_submit and pick Allow automatically!
+    const {automaticChoice}=await import('../lib/tool-approvals.mjs');
+    f.task.toolPolicy={mode:'all',allowed:[],approvals:{shared:{default:'allow',tools:{}},native:{default:'ask',tools:{}}},revision:1};
+    const auto=automaticChoice(f.task,pending.request,f.p.collaboration);
+    assert.equal(auto?.choice,'allow');
+    assert.equal(auto?.target.name,'work_adversarial_submit');
+    f.p.structured.choose(f.task.pane,'allow-session',pending.fingerprint);
+    const accepted=await f.server.waitFor(r=>r.id===960&&r.result);
+    assert.deepEqual(accepted.result,{action:'accept',content:{},_meta:{persist:'session'}});
+    assert.equal(s.status,'working');
+  }finally{await f.close();}
+});
