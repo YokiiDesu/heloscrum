@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#132126">
+  <meta name="description" content="We built two blind benchmarks—Resolve v2 and a four-subsystem financial ledger called LedgerForge—to measure where execution-backed verification and blind adversarial QA beat solo Claude Code and Codex, and where solo agents still win.">
+  <meta property="og:title" content="Testing a Diverse Agent Team Against Solo Claude Code and Codex · HeloScrum">
+  <meta property="og:description" content="Two blind benchmarks, exact measured timings, and what a 159-test blind adversarial QA suite caught in both solo harnesses and our own team.">
+  <meta property="og:type" content="article">
+  <link rel="canonical" href="https://yokiidesu.github.io/heloscrum/blog/testing-teams-against-solo-agents.html">
+  <meta property="og:url" content="https://yokiidesu.github.io/heloscrum/blog/testing-teams-against-solo-agents.html">
+  <title>Testing a Diverse Agent Team Against Solo Claude Code and Codex · HeloScrum</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/icon.svg">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../pages.css">
+  <link rel="stylesheet" href="../blog.css">
+  <script type="module" src="../site.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header wrap">
+    <a class="wordmark" href="../" aria-label="HeloScrum home"><img src="../assets/mark.svg" width="34" height="34" alt="">HeloScrum</a>
+    <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-navigation" hidden>Menu <span aria-hidden="true">☰</span></button>
+    <nav id="site-navigation" aria-label="Main navigation"><a href="../about.html">About</a><a href="../integrations.html">Integrations</a><a href="../add-ons.html">Add-ons</a><a href="../getting-started.html">Get started</a><a href="../blog.html">Blog</a><a class="source-link" href="https://github.com/YokiiDesu/heloscrum">GitHub <span aria-hidden="true">↗</span></a></nav>
+  </header>
+  <main id="main">
+    <article aria-labelledby="post-title">
+      <header class="post-header wrap">
+        <a class="text-link post-back" href="../blog.html"><span aria-hidden="true">←</span> All field notes</a>
+        <div class="post-meta"><span>Benchmarks · Field Notes</span><time datetime="2026-11-29">November 29, 2026</time><span>10 min read</span></div>
+        <h1 id="post-title">Testing a Diverse Agent Team Against Solo Claude Code and Codex</h1>
+        <p class="post-deck">It is easy to like using a multi-agent workspace and still have no hard proof that it outperforms a single coding agent. So we shipped execution-backed verification and blind adversarial QA, then ran two blind benchmarks against solo Claude Code and solo Codex—and published the full numbers, bugs and tradeoffs.</p>
+        <p class="post-byline">By HeloScrum</p>
+      </header>
+      <div class="post-layout wrap">
+        <aside class="post-index">
+          <nav aria-label="In this article">
+            <span class="section-label">IN THIS ARTICLE</span>
+            <a href="#why-we-tested">Why benchmarking harnesses is hard</a>
+            <a href="#what-we-built">What we upgraded before testing</a>
+            <a href="#round-one">Round 1: Resolve v2 and the ceiling</a>
+            <a href="#round-two">Round 2: LedgerForge (4 subsystems)</a>
+            <a href="#scoreboard">The scoreboard, side by side</a>
+            <a href="#what-adversarial-qa-caught">What blind adversarial QA caught</a>
+            <a href="#portability">Why independent QA tests beat builder tests</a>
+            <a href="#tradeoffs">Where solo harnesses still win</a>
+          </nav>
+        </aside>
+        <div class="post-body">
+          <section id="why-we-tested" aria-labelledby="why-we-tested-title">
+            <h2 id="why-we-tested-title">Why benchmarking a multi-agent harness is hard</h2>
+            <p>Earlier in our <a href="one-builder-one-reviewer.html">builder-and-reviewer field note</a>, we noticed something humbling: splitting a tiny local app across too many roles can make the result worse than letting one agent build it cleanly. That left a much bigger question unanswered.</p>
+            <p>When a project actually has real concurrency, security invariants, and multiple moving parts, <strong>does HeloScrum measurably beat running Claude Code or Codex solo?</strong></p>
+            <p>To find out without fooling ourselves, we enforced three rules for every arm:</p>
+            <ul>
+              <li><strong>Identical frozen starting commits:</strong> every arm starts from a clean copy of the exact same Git repository, canonical contract (<code>CONTRACT.md</code>), and tiny public smoke suite.</li>
+              <li><strong>A blind hidden grader:</strong> none of the coding agents can read or run the grading suite during implementation.</li>
+              <li><strong>Honest accounting:</strong> we record hidden pass rates, blind adversarial QA pass rates, wall-clock timings, code volume, usage, and any mistakes we made in the benchmark setup itself.</li>
+            </ul>
+          </section>
+
+          <section id="what-we-built" aria-labelledby="what-we-built-title">
+            <h2 id="what-we-built-title">What we upgraded in HeloScrum first</h2>
+            <p>Before running the showdown, we closed three gaps we had previously called out candidly in our own README:</p>
+            <ol class="review-loop" aria-label="Three harness upgrades tested in this run">
+              <li><span>01</span><strong>Execution-backed verification</strong><small>Plans register an immutable verification command executed by HeloScrum’s backend outside the builder’s write path. Exit code, log SHA-256, Git <code>HEAD</code>, and worktree fingerprint are cryptographically bound before <code>work_verify_task(passed=true)</code> can succeed.</small></li>
+              <li><span>02</span><strong>Non-destructive green checkpoints &amp; loop detection</strong><small>Passing verification runs automatically snapshot Git checkpoint refs (without mutating the builder’s working tree), while deterministic signals (repeated failures, file thrashing, steps since green) pair with optional Jev judgment to flag stuck loops.</small></li>
+              <li><span>03</span><strong>Isolated blind adversarial QA &amp; Best-of-N tournaments</strong><small>An independent QA agent writes edge-case tests in its own worktree and submits them with <code>blindBuilder: true</code>. HeloScrum overlays those tests onto an isolated copy of the builder’s branch during verification, preventing reward hacking.</small></li>
+            </ol>
+          </section>
+
+          <section id="round-one" aria-labelledby="round-one-title">
+            <h2 id="round-one-title">Round 1: Resolve v2 and the frontier-model ceiling</h2>
+            <p>Our first showdown (<strong>Resolve v2</strong>) asked each arm to add task dependencies, atomic batch mutations, JSON import, and dependency graphs to a 3-file Node.js issue tracker. We ran <strong>Solo Claude Code (Opus · High)</strong> against a 2-agent <strong>HeloScrum team (Claude Opus Builder + Codex QA)</strong>.</p>
+            <p>Both arms hit <strong>100/100</strong> on the hidden grader and <strong>25/25</strong> on Codex’s adversarial suite (Solo Claude finished in <strong>7m 04s</strong> at <strong>$2.15</strong>). A 3-file backend feature was simply too small to separate harnesses when a frontier model already nails it in one pass.</p>
+            <p>Even so, Round 1 paid off immediately by exposing two real HeloScrum bugs under live load—both of which we fixed before Round 2:</p>
+            <ul>
+              <li><strong>Codex <code>app-server</code> MCP approvals were silently declined:</strong> HeloScrum’s structured session handler returned <code>{ action: 'decline' }</code> on <code>mcpServer/elicitation/request</code>, causing Codex’s mutating MCP calls (<code>work_adversarial_submit</code>, <code>notebook_write</code>, <code>report_state</code>) to fail with <code>user rejected MCP tool call</code>. We wired MCP elicitation prompts into HeloScrum’s structured <code>tool-approval</code> flow and saved toolbox rules.</li>
+              <li><strong>Structured engines didn’t auto-default without <code>herdr</code>:</strong> on machines without <code>herdr</code> installed, creating a Claude or Codex agent still defaulted to the terminal engine. HeloScrum now automatically selects <code>stream-json</code> (Claude Code) and <code>app-server</code> (Codex) when <code>herdr</code> is absent.</li>
+            </ul>
+          </section>
+
+          <section id="round-two" aria-labelledby="round-two-title">
+            <h2 id="round-two-title">Round 2: LedgerForge, a four-subsystem benchmark</h2>
+            <p>To genuinely test concurrent worktrees, cross-provider specialization, and blind adversarial QA, we designed <strong>LedgerForge</strong>: a zero-dependency Node.js (<code>&gt;=22.12</code>, ESM, built-ins only) local-first financial ledger platform spanning 9 files across 4 cleanly partitioned subsystems:</p>
+            <dl class="specialist-examples">
+              <div>
+                <dt>Subsystem 1 — Atomic WAL storage &amp; double-entry ledger (<code>src/storage.mjs</code>, <code>src/ledger.mjs</code>)</dt>
+                <dd>Append-only SHA-256 hash-chained JSONL WAL with torn-trailing-line crash recovery and strict tamper detection (<code>500 WAL_TAMPERED</code>), integer-cent double-entry accounting across 4 currencies, 2-phase holds (authorize, partial capture, release, expire), idempotency conflict detection (<code>409</code>), and serialized concurrency queues.</dd>
+              </div>
+              <div>
+                <dt>Subsystem 2 — Safe query DSL &amp; financial reports (<code>src/query.mjs</code>, <code>src/reports.mjs</code>)</dt>
+                <dd>Hand-written filter parser (no <code>eval</code>) with prototype-pollution guards and length/nesting limits, multi-field sorting, deterministic base64url cursor pagination, trial balance, account statements, and CSV formula-injection neutralization.</dd>
+              </div>
+              <div>
+                <dt>Subsystem 3 — Fraud rules &amp; SSRF-hardened webhooks (<code>src/rules.mjs</code>, <code>src/webhooks.mjs</code>)</dt>
+                <dd>Ordered risk rules with inclusive velocity windows, HMAC-SHA256 payload signing and constant-time replay-window verification, strict SSRF URL blocking (loopback, RFC1918, metadata, IPv4-mapped IPv6, octal/hex/decimal integer hosts), exponential backoff retries, dead-letter queue, and circuit breaker.</dd>
+              </div>
+              <div>
+                <dt>Subsystem 4 — HTTP API, RBAC auth, rate limiting &amp; CLI (<code>src/auth.mjs</code>, <code>src/server.mjs</code>, <code>bin/ledgerforge.mjs</code>)</dt>
+                <dd>SHA-256 hashed bearer keys, scoped RBAC (<code>401</code>/<code>403</code>), per-key token-bucket rate limiting (<code>429</code> + <code>Retry-After</code>), strict JSON content-type checks (<code>415</code>), 1 MiB body limit (<code>413</code>), automatic webhook event emission, and CLI commands (<code>verify-wal</code>, <code>trial-balance</code>, <code>export-csv</code>).</dd>
+              </div>
+            </dl>
+            <p>Each arm received the exact same frozen repo containing <code>CONTRACT.md</code> and 5 minimal smoke tests. The hidden grader contained <strong>40 deterministic tests (100 points)</strong> spread evenly across 5 categories (20 points each: Ledger, Holds, Query/Reports, Webhooks/Rules, and HTTP API/CLI). The baseline template scored <code>0/100</code>.</p>
+            <p>We ran three arms side by side:</p>
+            <ul>
+              <li><strong>Arm 1 — Solo Claude Code:</strong> <code>claude-sonnet-5-5</code> with <code>high</code> effort running end-to-end in its own isolated copy.</li>
+              <li><strong>Arm 2 — Solo Codex:</strong> <code>codex exec</code> running end-to-end in its own isolated copy.</li>
+              <li><strong>Arm 3 — HeloScrum Diverse-Provider Team (4 agents across 4 Git worktrees):</strong>
+                <ul>
+                  <li><strong>Ledger Engineer</strong> (Claude Code · Sonnet · High, <code>feat/ledger-core</code>) → Subsystem 1, then Task 4 integration</li>
+                  <li><strong>Query Engineer</strong> (Codex · App server, <code>feat/query-reports</code>) → Subsystem 2 in parallel</li>
+                  <li><strong>Security Engineer</strong> (Codex · App server, <code>feat/webhooks-rules</code>) → Subsystem 3 in parallel</li>
+                  <li><strong>QA Lead</strong> (Claude Code · Sonnet · High, <code>qa/adversarial</code>) → Independent reviewer &amp; blind adversarial test author</li>
+                </ul>
+              </li>
+            </ul>
+          </section>
+
+          <section id="scoreboard" aria-labelledby="scoreboard-title">
+            <h2 id="scoreboard-title">The scoreboard, side by side</h2>
+            <p>All three arms solved the 40-test hidden contract grader cleanly. The real separation showed up when we ran QA Lead’s independently written <strong>159-test blind adversarial suite</strong> against all three codebases—and when we compared parallel build throughput against total end-to-end latency.</p>
+            <div class="table-scroll" role="region" aria-label="LedgerForge benchmark results across Solo Claude Code, Solo Codex, and HeloScrum" tabindex="0">
+              <table class="comparison-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Metric</th>
+                    <th scope="col">Solo Claude Code (Sonnet · High)</th>
+                    <th scope="col">Solo Codex (<code>codex exec</code>)</th>
+                    <th scope="col">HeloScrum Diverse Team (2× Claude + 2× Codex)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">Hidden grader (/100)</th>
+                    <td><strong>100 / 100</strong> (40/40)</td>
+                    <td><strong>100 / 100</strong> (40/40)</td>
+                    <td><strong>100 / 100</strong> (40/40)</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Blind adversarial QA (/159)</th>
+                    <td><strong>157 / 159</strong> (2 fails)</td>
+                    <td><strong>156 / 159</strong> (3 fails)</td>
+                    <td><strong>159 / 159</strong> (0 fails)</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Execution-backed proof</th>
+                    <td>None (self-reported)</td>
+                    <td>None (self-reported)</td>
+                    <td><strong>4/4 tasks</strong> (HEAD + worktree fingerprint + log SHA-256 + blind bundle SHA-256, 3 auto-checkpoints)</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Parallel build burst (Subsystems 1–3)</th>
+                    <td>—</td>
+                    <td>—</td>
+                    <td><strong>7m 43s</strong> (Query 4m 05s · Security 6m 34s · Ledger 7m 43s)</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Total wall-clock time</th>
+                    <td><strong>14m 01s</strong></td>
+                    <td><strong>12m 27s</strong></td>
+                    <td><strong>~44m active</strong> (34m 57s Wave 1 + 9m 23s Task 4 QA; see note below)</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Source / test size</th>
+                    <td>2,397 src LOC · 630 test LOC</td>
+                    <td>1,191 src LOC · 480 test LOC</td>
+                    <td>2,027 src LOC · 808 builder test LOC + ~177 KB blind QA</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Recorded usage / cost</th>
+                    <td>$2.20 (131.8k output tokens)</td>
+                    <td>1.65M input (1.61M cached) · 32.4k output</td>
+                    <td>4 agents (higher total token spend)</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="post-note">
+              <strong>Methodology &amp; honesty notes.</strong>
+              <p>Two real-world hiccups happened during grading and orchestration and belong in the record. First, our initial hidden-grader test #38 passed 1-character account IDs (<code>'f'</code> and <code>'c'</code>), which both solo arms properly rejected under <code>CONTRACT.md</code>’s 2–64 character regex; we fixed that grader bug to use valid IDs (<code>'fund1'</code>, <code>'cash1'</code>) and re-graded all three arms identically. Second, six seconds after HeloScrum completed Tasks 1–3, the browser operator orchestrating the UI hit a 429 quota error and paused until we resumed it later; the ~44m figure measures active monitored Wave 1 (34m 57s) + Wave 2 verification (9m 23s) and excludes that idle wait (though Ledger Engineer also merged and coded Subsystem 4 during the gap).</p>
+            </div>
+          </section>
+
+          <section id="what-adversarial-qa-caught" aria-labelledby="what-adversarial-qa-caught-title">
+            <h2 id="what-adversarial-qa-caught-title">What blind adversarial QA actually caught</h2>
+            <p>The single most convincing result of the entire experiment wasn’t a headline score—it was watching an independent QA agent, reading only <code>CONTRACT.md</code> and zero builder code, catch concrete defects in <strong>all three</strong> implementations:</p>
+            <ul>
+              <li><strong>Caught live inside HeloScrum (Task 3, Codex Security Engineer):</strong> QA Lead’s blind webhook suite caught a blocking defect where <code>src/webhooks.mjs</code> performed live DNS lookups even when a custom <code>fetcher</code> transport was injected for tests/sandboxes. QA Lead rejected Task 3; Codex fixed it in commit <code>b89fa87</code> (<em>Resolve webhook DNS only on default transport delivery</em>), and QA Lead re-ran 108/108 adversarial tests across Subsystems 1–3 before Task 4 could proceed.</li>
+              <li><strong>Surfaced in Solo Claude Code (157/159):</strong>
+                <ul>
+                  <li><strong>Truthy SSRF bypass:</strong> <code>validateWebhookUrl</code> checked <code>allowLocalhostForTest</code> for truthiness rather than strict <code>=== true</code>, allowing non-boolean values like <code>'yes'</code>, <code>1</code>, or <code>{}</code> to relax loopback/HTTP blocking.</li>
+                  <li><strong>Malformed signature header acceptance:</strong> <code>verifyWebhookSignature</code> returned <code>true</code> on a hostile header containing a duplicate corrupted <code>v1=</code> digest instead of rejecting it.</li>
+                </ul>
+              </li>
+              <li><strong>Surfaced in Solo Codex (156/159):</strong>
+                <ul>
+                  <li><strong>Rules engine crash on explicit <code>undefined</code>:</strong> passing <code>{ maxCount: undefined, maxTotalAmount: 1000 }</code> to a velocity rule threw <code>422 Expected JSON data</code> inside Codex’s deep-copy helper.</li>
+                  <li><strong>Uncaught <code>TypeError</code> in auth:</strong> calling <code>auth.issueKey(undefined)</code> threw an unhandled destructuring <code>TypeError</code> instead of a structured <code>400</code>/<code>422</code> <code>LedgerError</code>.</li>
+                  <li><strong>Missing query parameter status code:</strong> <code>GET /api/reports/statement.csv</code> without <code>accountId</code> returned <code>404</code> instead of <code>400</code>.</li>
+                </ul>
+              </li>
+            </ul>
+            <p>On Task 4, HeloScrum’s platform runner overlaid all five blind QA files onto an isolated copy of <code>feat/ledger-core @ 82f9683</code> and executed <code>npm run check &amp;&amp; npm test</code> outside the builder’s write path: <strong>193/193 tests passed in 5,646ms</strong> (log SHA-256 <code>1400736149591a15</code>), confirmed deterministic across three repeat runs. And our PR #19 Codex MCP elicitation approval fix handled every single Codex MCP call (<code>work_update_task</code>, <code>review_packet_create</code>, <code>notebook_write</code>, <code>attachment_upload</code>, <code>send_message</code>) with zero rejected calls.</p>
+          </section>
+
+          <section id="portability" aria-labelledby="portability-title">
+            <h2 id="portability-title">Why independent QA tests beat builder-written tests</h2>
+            <p>To make sure we weren’t giving HeloScrum a home-field advantage by only running QA Lead’s suite, we ran a symmetric cross-check: we took Solo Claude’s own 19 contract tests and Solo Codex’s own 11 regression tests and ran them against the other two arms.</p>
+            <p>Both solo builders’ suites failed heavily on other compliant implementations (scoring <code>0/1</code> to <code>4/11</code>). Why? Because when a builder writes tests after writing code, those tests quietly couple to private helper names, extra endpoints (like Claude’s <code>approveEntry</code> / <code>WAL_CONFLICT</code>), or out-of-spec extensions (like Codex’s persisted webhook outbox). By contrast, QA Lead’s 159 blind tests—written strictly against <code>CONTRACT.md</code> without ever seeing builder internals—ported cleanly across all three independent codebases (<code>156–159 / 159</code>) while still exposing genuine bugs in each one.</p>
+          </section>
+
+          <section id="tradeoffs" aria-labelledby="tradeoffs-title">
+            <h2 id="tradeoffs-title">Where solo harnesses still win (and what we’re changing next)</h2>
+            <p>This benchmark did not prove that multi-agent teams are universally better. It showed a clear, measurable tradeoff:</p>
+            <ul>
+              <li><strong>Solo harnesses are ~3× faster and cheaper on well-specified greenfield work.</strong> Solo Codex finished LedgerForge in <strong>12m 27s</strong> and Solo Claude in <strong>14m 01s</strong> ($2.20), both hitting 100/100 on the 40-test contract grader. Solo Codex even went beyond the contract to build cross-process file locking and restart-safe webhook outboxes on its own initiative.</li>
+              <li><strong>One sequential QA Lead was our critical-path bottleneck.</strong> Our three parallel builders finished Subsystems 1, 2, and 3 across separate Git worktrees in just <strong>7m 43s</strong>—and merged into <code>feat/ledger-core</code> with zero conflicts. Most of the remaining time (~27 minutes in Wave 1 alone) was spent waiting for a single QA Lead to sequentially author 177 KB of adversarial tests across every task.</li>
+              <li><strong>One UI bug found during the live test:</strong> auto-defaulting structured engines without <code>herdr</code> worked on the backend, but passing a partial selection object without <code>files: []</code> caused <code>dist/native-setup.js</code> to throw a <code>TypeError</code> hiding the engine dropdown in the modal. That one-line fix ships alongside this write-up.</li>
+            </ul>
+            <p>Our practical takeaway matches what we suspected in <a href="when-to-add-specialists.html">When another specialist earns a place on the team</a>: if you are building a small, self-contained feature, a solo agent (or a 1-builder + 1-reviewer pair) is faster and cheaper. When a system has hard security boundaries, parallelizable subsystems, or real cost of failure, <strong>parallel worktrees + execution-backed verification + blind adversarial QA</strong> catch subtle defects that pass normal test suites—and our next engineering step is parallelizing QA per subsystem so we keep that <code>159/159</code> rigor without the sequential review bottleneck.</p>
+          </section>
+
+          <div class="post-ending">
+            <p>Want to run execution-backed verification and blind adversarial QA on your own multi-agent workflow? <a href="../getting-started.html#first-task">Set up HeloScrum locally.</a></p>
+          </div>
+        </div>
+      </div>
+    </article>
+    <section class="post-next wrap" aria-labelledby="next-post-title">
+      <p class="eyebrow">KEEP READING</p>
+      <h2 id="next-post-title"><a href="one-builder-one-reviewer.html">Start with one builder and one reviewer <span aria-hidden="true">↗</span></a></h2>
+      <a class="text-link" href="../blog.html">All posts <span aria-hidden="true">→</span></a>
+    </section>
+  </main>
+  <footer class="site-footer wrap"><div><a class="wordmark" href="../"><img src="../assets/mark.svg" width="27" height="27" alt="">HeloScrum</a><p>A hello. A connection. A team.</p></div><div><a href="https://github.com/YokiiDesu/heloscrum">GitHub ↗</a><a href="https://github.com/YokiiDesu/heloscrum/blob/main/LICENSE">Apache-2.0</a><span>© 2026 HeloScrum contributors</span></div></footer>
+</body>
+</html>

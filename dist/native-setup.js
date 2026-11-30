@@ -4,7 +4,7 @@ let serial=0;
 export class NativeSetupFields {
   constructor(host,{api,kind,project,taskId,value,onChange,disabled=false}){
     host.nativeSetup?.dispose();host.nativeSetup=this;this.controller=new AbortController();
-    Object.assign(this,{host,api,kind,project,taskId,onChange,disabled});this.selection=structuredClone(value||{profile:null,files:[]});this.id='native-setup-'+(++serial);
+    Object.assign(this,{host,api,kind,project,taskId,onChange,disabled});this.selection={profile:null,files:[],...structuredClone(value||{})};if(!Array.isArray(this.selection.files))this.selection.files=[];this.id='native-setup-'+(++serial);
     this.host.addEventListener('change',event=>{
       if(['kiroEngine','cursorMode','geminiMode','codexEngine','claudeEngine'].includes(event.target.dataset.native)){this.selection[event.target.dataset.native]=event.target.value;this.onChange?.(this.value());this.ready=this.load();}
       if(event.target.dataset.native==='profile'){

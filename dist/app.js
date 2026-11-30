@@ -130,7 +130,7 @@ function openProjectSettings(trigger,options={}) {
 function creationNative(value){
   const host=$('#new-native-setup'),kind=$('#kind')?.value;
   if(!host)return;
-  const fallback=!state.snapshot?.tools?.herdr&&(kind==='claude'||kind==='codex')&&!value?.[kind==='claude'?'claudeEngine':'codexEngine']?{...(value||{}),[kind==='claude'?'claudeEngine':'codexEngine']:kind==='claude'?'stream-json':'app-server'}:value;
+  const fallback=!state.snapshot?.tools?.herdr&&(kind==='claude'||kind==='codex')&&!value?.[kind==='claude'?'claudeEngine':'codexEngine']?{profile:null,files:[],...(value||{}),[kind==='claude'?'claudeEngine':'codexEngine']:kind==='claude'?'stream-json':'app-server'}:value;
   new NativeSetupFields(host,{api,kind,project:state.snapshot.project.path,value:fallback});
 }
 async function creationModels(){
