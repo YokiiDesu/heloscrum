@@ -255,8 +255,25 @@ the sponsor can delegate or revoke reviews for selected teammates on an active
 plan. Delegation preserves the QA lead, records a revision and audit entry, and
 appears in each reviewer’s focused brief. A coordinator can manage the review
 queue and verify others’ work; their own contributions still need another reviewer.
-Recorded verification is a human/agent attestation; HeloScrum does not run the
-underlying tests or scans on behalf of the reviewer.
+When a human sponsor registers an immutable verification command on a plan or task
+(**Set verifier** / `verificationSpec`, running either on the local host worktree or
+inside an attached Docker container), HeloScrum executes that command directly from
+the backend via `work_run_verification`, saves the bounded output privately with a
+SHA-256 digest (`work_read_verification_log`), and binds the exit code, log digest,
+and live Git `HEAD`/worktree fingerprint directly to `work_verify_task`. Agents
+cannot alter registered verification commands, and any post-run edit invalidates the
+proof until re-run. The human sponsor retains an audited override (`overrideVerification`
+with a required reason). When no verification command or adversarial QA suite is
+configured, verification remains an independent human/agent attestation.
+
+Independent QA reviewers (never the task owner or prior contributors) can also submit
+immutable **Adversarial QA** test files (`work_adversarial_submit`), stored privately
+outside the builder’s write path and overlaid onto a temporary detached Git snapshot
+during verification (with optional `blindBuilder` source hiding and `requireAdversarialQa`
+gating). For hard tasks, **Best-of-N Tournaments** (`work_tournament_run`,
+`work_tournament_select`) run the immutable verifier and adversarial suite across 2–5
+isolated agent worktrees, comparing pass/fail status, duration, diff size, and loop
+signals so an independent reviewer or sponsor can select the cleanest passing diff.
 
 **Settings → Agents** includes a global **Scrum Master** template. Use it in a
 project or choose **Duplicate & customize** to change its instructions, provider,
@@ -563,7 +580,16 @@ optional self-reported metrics; unknown values remain unknown. A response's pill
 comes from its preceding successful state call, never from the latest status
 retroactively applied to old messages. Missing reports display **Not reported**.
 This is a runtime instruction, not an enforced interception of every provider
-response. There is no autonomous loop detector or context-reset mechanism yet.
+response. Passing execution-backed verification runs and explicit `work_step_checkpoint`
+journal entries automatically save non-destructive Git ref snapshots
+(`refs/heloscrum/checkpoints/<agentId>/<seq>`) without touching the agent's branch
+`HEAD` or staging index, with one-click reversible worktree rollback in the **Checkpoints**
+dialog (saving a `pre_rollback` safety snapshot first). HeloScrum’s loop detector
+combines deterministic signals (consecutive verification failures, repeated identical
+error signatures, edited-file thrashing, worktree fingerprint oscillation, and steps
+since the last green checkpoint) with optional Jev System One assessment
+(`scripts/evaluate-loop-decisions.mjs`) and opt-in auto-alerts to the assigned
+Recovery Coach (off by default).
 
 `request_support` sends the assigned coach a bounded brief containing the goal,
 blocker, attempted fixes, and reported state. Calls reuse an outstanding request;

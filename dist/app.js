@@ -127,7 +127,12 @@ function openProjectSettings(trigger,options={}) {
   if(modal.open)modal.close();
   projectSettings=new ProjectSettingsDialog(trigger,{api,project:options.project||state.snapshot.project.path,onSaved:()=>refresh(),onUseProfile:async(profile,project)=>{if(state.snapshot.project.path!==project){await api('project',{path:project});await refresh({selection:true});}projectSettings.close();actions.new(profile);},...options});
 }
-function creationNative(value){const host=$('#new-native-setup');if(host)new NativeSetupFields(host,{api,kind:$('#kind').value,project:state.snapshot.project.path,value});}
+function creationNative(value){
+  const host=$('#new-native-setup'),kind=$('#kind')?.value;
+  if(!host)return;
+  const fallback=!state.snapshot?.tools?.herdr&&(kind==='claude'||kind==='codex')&&!value?.[kind==='claude'?'claudeEngine':'codexEngine']?{profile:null,files:[],...(value||{}),[kind==='claude'?'claudeEngine':'codexEngine']:kind==='claude'?'stream-json':'app-server'}:value;
+  new NativeSetupFields(host,{api,kind,project:state.snapshot.project.path,value:fallback});
+}
 async function creationModels(){
   const field=$('#new-model'),kind=$('#kind');if(!field||!kind)return;
   const providerId=kind.value,catalog=await api('providers');if(!field.isConnected||kind.value!==providerId)return;

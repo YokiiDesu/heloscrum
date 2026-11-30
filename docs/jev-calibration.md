@@ -43,3 +43,22 @@ not establish production quality or token savings.
 Separate missing evidence, model decision errors, summary-generation errors,
 integration errors, and service failures. Retain raw judgments and actual usage;
 missing usage is unknown, never zero.
+
+## Loop Detection Calibration
+
+`loop-decision.mjs` evaluates bounded deterministic loop telemetry (consecutive
+failures, repeated error signatures, file thrashing, worktree oscillation, step
+journal entries, and recent transcript records) using two independent parallel
+questions: `loopState` (`choice`: `progressing`, `spinning`, `blocked_external`,
+`needs_rollback`, confidence gate `0.7`) and `notifyCoach` (`noul`, threshold `0.65`).
+Code retains deterministic thresholds, Git ref checkpoints, rollback confirmation,
+and opt-in Recovery Coach dispatch.
+
+List the synthetic loop-detection fixtures without making an AI call:
+
+```sh
+node scripts/evaluate-loop-decisions.mjs
+```
+
+Explicit live calibration uses `--live --out <directory>` with the same call,
+token, and wall-clock bounds.
