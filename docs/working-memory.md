@@ -96,8 +96,83 @@ Context → Add connection** and save its API key in the masked field. Saving se
 that connection under **Memory search**. The key is stored in the backend's private
 credential file, excluded from app state, exports, browser responses and logs.
 Embedding connections cannot run agents, summarize text or make Jev decisions.
-Select **Keywords only** to disable cloud retrieval. Existing Jev memory-ranking
+Select **Local search** to disable cloud retrieval. Existing Jev memory-ranking
 flags no longer trigger reranking; Jev's checkpoint decisions remain separate.
+
+## Local search
+
+Local search is a complete option, not only a fallback. It needs no connection,
+makes no AI or network call, and costs nothing per search. It is used when
+**Memory search** is set to **Local search**, when a search asks for
+`ranking: "local"`, and when the embedding service is unavailable.
+
+| Technique | What it does |
+| --- | --- |
+| BM25 scoring | A word that few notes contain counts for more than one most notes contain. Repeating a word has diminishing value, and a long passage gains nothing from its length. |
+| Stemming | `deploy`, `deploying` and `deployment` match each other. Identifiers, numbers, hashes and non-English words are compared as written. |
+| Typo correction | A query word that appears nowhere in the searched text is matched to written words one edit away (two for words of eight letters or more) that share most of its character trigrams. A word that does appear is never rewritten. |
+| Synonym list | You decide which terms mean the same thing. |
+| Co-occurrence (LSA) | Learns from the searched text which words are used together, and adds passages that share no query word. |
+
+Passages are 950-character windows, as before. The best passage of each source is
+returned. Everything the earlier substring matcher found is still found: a query
+word inside a longer word, and the parts of a `camelCase` identifier, match at a
+lower weight than the written word. The whole query appearing verbatim doubles a
+passage's score. Exact IDs, paths and hashes stay pinned first.
+
+### Synonym list
+
+Create `.heloscrum/search-synonyms.txt` in the folder HeloScrum runs from. One
+group per line; `#` starts a comment.
+
+```text
+creds, credentials          # each term finds the others
+k8s, kubernetes, kube
+CR => code review           # one direction: CR finds "code review", not the reverse
+```
+
+Phrases of up to five words match only when their words appear together and in
+order. The typed word always outranks its synonym. The file is reread when it
+changes; no restart is needed. It is limited to 64 KiB and 400 groups. Lines that
+cannot be used are counted in `ranking.lexical.synonymFile.ignoredLines`; a
+missing, oversized or unreadable file means no synonyms and never fails a search.
+The list applies to every project served by this backend.
+
+### Co-occurrence
+
+LSA has nothing to learn from a handful of notes, so it only runs when a search
+covers between 150 and 4,000 passages with at least 200 recurring words. Below
+that it is skipped and the reason is reported. It runs only for searches that
+stay local. A passage found this way is marked `related: true`, scores below a
+passage that contains every query word once, and may be off topic: it is a lead
+to inspect, not evidence that the note answers the question. The model is
+computed from the authorized batch alone, with a fixed seed, so the same batch
+and query give the same order; it is kept in memory for the two most recent
+batches and never written to disk.
+
+### Receipts and limits
+
+`ranking.lexical` reports `similarSpellings` and `synonyms` actually applied to the
+query and the LSA status. `score` orders passages within one search; it is not a
+probability and is not comparable across searches, because word rarity depends
+on what was searched.
+
+Local History searches rank up to 40 of the best keyword candidates from the
+whole authorized archive together with the recent matching batch, so an older,
+more specific record can outrank recent ones. Word stems and synonyms widen
+which History records are candidates. Typo correction and LSA apply only to the
+candidates already collected, so a misspelled word cannot by itself retrieve an
+older History record.
+
+To measure a change to these rules, run `node scripts/evaluate-lexical-search.mjs`.
+It uses each documentation heading as a query for its own section, with the
+heading removed, and compares the earlier substring count, BM25 with stemming,
+and BM25 with LSA. On this repository's documentation when this was written
+(143 queries) recall in the first six results rose from 0.46 to 0.60 with BM25
+and stemming, and to 0.66 with LSA. Headings are terse and written by the same authors as the text, so
+treat the comparison as a regression check, not a forecast for your notes.
+
+## Semantic search
 
 The default semantic path uses `voyage-context-4`, 512-dimensional float vectors.
 It embeds paragraph/line-aware, non-overlapping chunks of up to 950 characters,
@@ -171,7 +246,7 @@ History reranking receipts retain the query, candidate identities/ranges and ran
 hash, requested/reported models and raw indexed scores. A malformed response keeps
 its reported token usage separate from whether its scores passed validation.
 
-Embedding failures fall back to keyword results. Reranking service, timeout, audit,
+Embedding failures fall back to local search. Reranking service, timeout, audit,
 validation or budget failures retain the existing embedding results and report the
 reason; they do not discard otherwise successful retrieval. Calls are not retried
 automatically; a service failure applies a 60-second cooldown. Use

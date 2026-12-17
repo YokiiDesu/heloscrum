@@ -257,8 +257,9 @@ summary setting must be unassigned first. Saved session history is kept.
 In **Settings → AI & Context → Add connection**, choose **Voyage AI · embeddings**.
 Enter the API key in the masked field and save. The connection becomes the default
 Memory search service; **Test connection** sends a small embedding request.
-Use **Memory search → Keywords only** to disable it. Existing exact ID/path/hash
-lookups stay local; ordinary searches use cached contextual embeddings with keyword
+Use **Memory search → Local search** to disable it; local search is a complete
+option on its own and needs no connection. Existing exact ID/path/hash
+lookups stay local; ordinary searches use cached contextual embeddings with local
 fallback. Explicit History searches (`scope: "history"`) add a bounded `rerank-3`
 pass through the same Voyage key; other scopes keep embedding ranking. Reranker
 failures retain the embedding results. The query and accessible source text go to Voyage;
