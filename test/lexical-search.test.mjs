@@ -56,6 +56,9 @@ test('the synonym list supports two-way groups, one-way rules and phrases, and r
   const cr=scores('CR',corpus,{synonyms});assert(cr[1]>0&&cr[2]>cr[1],'the typed word outranks its synonym');
   const review=scores('code review',corpus,{synonyms});assert(review[1]>0);assert.equal(review[2],0,'a one-way rule is not applied in reverse');
   assert(scores('kube',corpus,{synonyms})[3]>0);
+  // A synonym that happens to be rare must not beat the common word that was typed.
+  const common=[...Array.from({length:8},(_,i)=>note('We fix the build before release '+i+'.')),note('We repair the build before release 9.'),...filler(6)],fixed=scores('fix',common,{synonyms:parseSynonyms('fix, repair')});
+  assert(fixed[8]>0&&fixed.slice(0,8).every(s=>s>fixed[8]),'the typed word outranks its synonym even when the synonym is rarer');
   assert.equal(scores('code',[note('Review the code of conduct.'),...filler(5)],{synonyms})[0]>0,true);
   assert.equal(lexicalSearch('CR',[note('Review the code quarterly.'),...filler(5)],{synonyms}).passages[0].score,0,'a phrase synonym needs its words together and in order');
   assert.deepEqual(candidateSubstrings(queryPlan('CR for the deploying policy',synonyms)).sort(),['code review','deploy','polic']);
