@@ -86,6 +86,7 @@ test('external contacts discover shared Memory and source reads without gaining 
     await f.p.collaboration.call(a,'memory_write',{key:'shared-contract',text:'Stable review requirements',expectedRevision:0});
     const names=f.p.collaboration.catalog(remote).tools.map(t=>t.name);for(const name of ['source_read','source_search','source_diff','memory_search','memory_source_read','review_packet_read'])assert(names.includes(name));assert(!names.includes('source_materialize'));assert(!names.includes('memory_write'));
     const result=await f.p.collaboration.call(remote,'memory_search',{query:'shared-contract',scope:'shared'});assert.equal(result.matches[0].source.key,'shared-contract');const hit=result.matches[0].source.retrieve;assert.equal((await f.p.collaboration.call(remote,hit.tool,hit.input)).text,'Stable review requirements');
+    const listed=await f.p.collaboration.call(remote,'memory_search',{query:'review rules',ideas:[['rules','requirements','criteria']],scope:'shared'});assert.equal(listed.format,'list');assert.equal((await f.p.collaboration.call(remote,listed.read.tool,listed.matches[0].open)).text,'Stable review requirements');
     await assert.rejects(f.p.collaboration.call(remote,'notebook_read',{}),/outside/);await assert.rejects(f.p.collaboration.call(remote,'memory_write',{key:'shared-contract',text:'overwrite',expectedRevision:1}),/outside/);
   }finally{await f.close();}
 });

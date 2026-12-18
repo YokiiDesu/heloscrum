@@ -27,6 +27,9 @@ test('search tool echoes are masked while receipts and ordinary tool output rema
   const row={kind:'transcript',body:{event:{name:'mcp__heloscrum__memory_search',input:JSON.stringify({query:'find the noisy question',scope:'history'}),output:JSON.stringify({matches:[{text:'copied answer 雪',source:{entryId:'42'}}],ranking:{status:'embedded',calls:2}})}}};
   const original=historyText(row),ranked=historyRankingText(row);
   assert.equal(ranked.length,original.length);assert(!ranked.includes('copied answer'));assert(!ranked.includes('noisy question'));assert(ranked.includes('embedded'));assert(ranked.includes('42'));
+  const listed={kind:'transcript',body:{event:{name:'mcp__heloscrum__memory_search',input:JSON.stringify({query:'refund booking',ideas:[['refund','reimburse','give back'],['booking','reservation']]}),output:JSON.stringify({format:'list',matches:[{title:'decision',snippet:'…the reservation is returned…',open:{source:{kind:'history',entryId:'77'}}}],ranking:{status:'local'}})}}};
+  const listRanked=historyRankingText(listed);
+  assert.equal(listRanked.length,historyText(listed).length);for(const echo of ['reimburse','give back','reservation'])assert(!listRanked.includes(echo),echo);assert(listRanked.includes('77'));assert(listRanked.includes('local'));
   const ordinary=structuredClone(row);ordinary.body.event.name='compile';ordinary.body.event.input='';ordinary.body.event.output=JSON.stringify({text:'Compiler failed in memory_search: query "x"'});
   assert(historyRankingText(ordinary).includes('Compiler failed'));
 });

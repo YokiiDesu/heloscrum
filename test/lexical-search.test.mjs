@@ -4,8 +4,8 @@ import {mkdtemp,rm,mkdir,writeFile,utimes} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import {stem,trigramSimilarity,editDistance,parseSynonyms,queryPlan,candidateSubstrings,lexicalSearch,LEXICAL_POLICY} from '../lib/lexical-search.mjs';
-import {WorkingMemory,SYNONYM_FILE} from '../lib/working-memory.mjs';
+import {stem,trigramSimilarity,editDistance,parseSynonyms,queryPlan,candidateSubstrings,lexicalSearch,NO_SYNONYMS,LEXICAL_POLICY} from '../lib/lexical-search.mjs';
+import {WorkingMemory,SYNONYM_FILE,MEMORY_LIST} from '../lib/working-memory.mjs';
 import {HistoryStore} from '../lib/history-store.mjs';
 
 const scores=(query,documents,options)=>lexicalSearch(query,documents,options).passages.map(p=>p?p.score:0);
@@ -64,6 +64,30 @@ test('the synonym list supports two-way groups, one-way rules and phrases, and r
   assert.deepEqual(candidateSubstrings(queryPlan('CR for the deploying policy',synonyms)).sort(),['code review','deploy','polic']);
   assert.equal(parseSynonyms('x, y\n'.repeat(LEXICAL_POLICY.synonymGroups+5)).ignored,5,'the list is bounded');
 });
+test('key ideas let another word satisfy what was asked, without outranking the word that was asked',()=>{
+  const corpus=[note('When a print is cancelled the reservation is returned and the customer is reimbursed.'),note('Refund requests are handled on Fridays.'),note('The kanban shows blocked cards in red.'),note('Open the task board from the sidebar.'),...filler(6)];
+  const ideas=[['refund','reimburse','give back'],['booking','reservation']],plain=scores('refund booking',corpus),found=lexicalSearch('refund booking',corpus,{ideas});
+  assert.equal(plain[0],0,'the differently worded note shares no word with the question');
+  assert(found.passages[0].score>0);assert.equal(found.passages[1].score,plain[1],'a note with the asked word scores as before');assert.equal(found.receipt.ideas,2);
+  const pair=scores('refund',[note('We refund the deposit on request.'),note('We reimburse the deposit on request.'),...filler(6)],{ideas:[['refund','reimburse']]});
+  assert(pair[1]>0&&pair[0]>pair[1],'the asked word outranks its alternative');
+  const board=scores('task board',corpus,{ideas:[['task board','kanban','work tracker']]});
+  assert(board[2]>0,'one alternative can stand for a two-word idea');assert(board[3]>board[2]);
+  assert.equal(scores('refund',[note('Please give the keys back to reception.'),...filler(6)],{ideas:[['refund','give back']]})[0],0,'a phrase alternative needs its words together');
+  assert(scores('refund',[note('We give back the deposit.'),...filler(6)],{ideas:[['refund','give back']]})[0]>0);
+  assert.equal(lexicalSearch('refund',corpus,{ideas:[['refund']]}).receipt.ideas,undefined,'an idea without alternatives adds nothing');
+  assert.equal(queryPlan('refund',NO_SYNONYMS,Array.from({length:9},(_,i)=>['word'+i,'other'+i])).ideas,LEXICAL_POLICY.ideas,'ideas are bounded');
+  assert.deepEqual(candidateSubstrings(queryPlan('refund booking',NO_SYNONYMS,ideas)).sort(),['book','give back','reimburs','reimburse','reserv','reservation'],'alternatives and word stems widen the History candidate query');
+});
+test('every passage carries a snippet range where the asked words meet',()=>{
+  const sentence='The reservation is returned when a print is cancelled.',body='Intro sentence. '.repeat(20)+sentence+' '+'Closing remark. '.repeat(30);
+  const [passage]=lexicalSearch('reservation cancelled',[note(body),...filler(6)]).passages,text=body.slice(passage.snippet.offset,passage.snippet.end);
+  assert(text.includes(sentence));assert(text.length<=LEXICAL_POLICY.snippetChars);assert(passage.snippet.offset>=passage.offset&&passage.snippet.end<=passage.end);
+  assert.match(body[passage.snippet.offset-1],/\s/,'starts between words');assert.match(body[passage.snippet.end],/\s/,'ends between words');
+  assert.equal(lexicalSearch('zebra',[note(body)]).passages[0].snippet.offset,0,'without a match it points at the start of the passage');
+  const fragment=lexicalSearch('hook',[note('Filler words here. '.repeat(15)+'The webhook endpoint is rate limited.'),...filler(6)]).passages[0];
+  assert(('Filler words here. '.repeat(15)+'The webhook endpoint is rate limited.').slice(fragment.snippet.offset,fragment.snippet.end).includes('webhook'),'a fragment match is located too');
+});
 test('LSA is skipped for a small corpus and otherwise relates passages that share no query word',()=>{
   const small=lexicalSearch('invoice',[note('The invoice was paid.'),...filler(5)],{lsa:true});
   assert.equal(small.receipt.lsa.status,'skipped');assert.equal(small.receipt.lsa.reason,'small-corpus');assert(small.passages[0].score>0);
@@ -105,6 +129,36 @@ test('memory_search applies the owner-maintained synonym file, rereads edits and
     const large=await memory.search(task,{query:'creds',scope:'notebook'});assert.equal(large.matches.length,0);assert.equal(large.ranking.lexical.synonymFile.unavailable,'too-large');
   }finally{await rm(root,{recursive:true,force:true});}
 });
+test('agents get a compact list from local search and open a match; the app and exact lookups get passages',async()=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'hs-lexical-list-'));try{
+    const task={id:randomUUID(),project:'/project'},entry=(category,text,extra={})=>({id:randomUUID(),category,text,status:'active',confidence:'reported',sources:[],updatedAt:'2026-03-04T05:06:07.000Z',...extra});
+    const long='Background. '.repeat(30)+'When a print is cancelled the reservation is returned to the pool and the customer is reimbursed within five days. '+'Trailing detail. '.repeat(40);
+    const notes=[entry('decision',long),entry('attempt','An earlier rule kept the reservation for a week before it was returned.',{status:'superseded'}),entry('next','Ask for a code review of the rollback script.')];
+    const plane={root,data:{contextSettings:{},agentNotebooks:{[task.id]:{project:task.project,revision:3,entries:notes}}},collaboration:{allowed:()=>true,data:{memory:[{project:task.project,key:'refund-policy',revision:2,text:'Deposits are reimbursed in full.',at:'2026-02-02T00:00:00.000Z'}]}},work:{list:()=>[]}};
+    const memory=new WorkingMemory(plane),input={query:'refund booking',ideas:[['refund','reimburse','give back'],['booking','reservation']],scope:'notebook'};
+    assert.equal((await memory.search(task,{query:'refund booking',scope:'notebook'},{agent:true})).matches.length,0,'the words as asked find nothing');
+    const list=await memory.search(task,input,{agent:true}),[first,second]=list.matches;
+    assert.equal(list.format,'list');assert.equal(list.matches.length,2);assert.equal(list.ranking.status,'local');assert.equal(list.ranking.lexical.ideas,2);assert.deepEqual(list.read,{tool:'memory_source_read',input:'a match open value'});
+    assert.deepEqual(first,{title:'decision',snippet:first.snippet,at:'2026-03-04',open:{source:{kind:'notebook',id:notes[0].id,revision:3}}});
+    assert.match(first.snippet,/^….*reservation is returned to the pool and the customer is reimbursed.*…$/);assert(first.snippet.length<=LEXICAL_POLICY.snippetChars+2);
+    assert.equal(second.status,'superseded');assert.equal(list.nextBefore,undefined);
+    assert((await memory.readSource(task,first.open)).text.includes('reimbursed within five days'),'the open value is a valid memory_source_read input');
+    // The app, and an agent that asks for them, get full passages as before.
+    const passages=await memory.search(task,input);
+    assert.equal(passages.format,'passages');assert.equal(passages.matches[0].text,long.slice(0,LEXICAL_POLICY.windowChars));assert.equal(passages.matches[0].source.retrieve.tool,'memory_source_read');assert.equal(passages.matches[0].snippet,undefined);assert.equal(passages.nextBefore,null);
+    assert.equal((await memory.search(task,{...input,format:'passages'},{agent:true})).format,'passages');
+    assert(JSON.stringify(list).length<JSON.stringify(passages).length/2,'the list is much smaller than the passages');
+    // Naming something exactly is a lookup, so the passage itself comes back.
+    const byId=await memory.search(task,{query:notes[2].id,scope:'notebook'},{agent:true});assert.equal(byId.format,'passages');assert(byId.matches[0].exact);assert.match(byId.matches[0].text,/code review/);
+    const byKey=await memory.search(task,{query:'refund-policy',scope:'shared'},{agent:true});assert.equal(byKey.format,'passages');assert.equal(byKey.matches[0].text,'Deposits are reimbursed in full.');
+    const shared=await memory.search(task,{query:'deposit refund',ideas:[['refund','reimbursed']],scope:'shared'},{agent:true});assert.deepEqual(shared.matches[0].open,{source:{kind:'shared',key:'refund-policy',revision:2}});
+    // Bounds.
+    assert.equal((await memory.search(task,{...input,limit:MEMORY_LIST.most},{agent:true})).format,'list');
+    await assert.rejects(memory.search(task,{...input,limit:MEMORY_LIST.most+1},{agent:true}),/at most 20 matches/);await assert.rejects(memory.search(task,{...input,limit:9}),/at most 8 matches/);
+    await assert.rejects(memory.search(task,{...input,format:'table'}),/list or passages/);
+    for(const ideas of ['refund',[['refund']],[['refund',7]],Array.from({length:5},()=>['refund','reimburse']),[['refund','x'.repeat(41)]]])await assert.rejects(memory.search(task,{...input,ideas}),/Give at most 4 ideas/);
+  }finally{await rm(root,{recursive:true,force:true});}
+});
 test('local History candidates include inflections, synonyms and an older best match beyond the recent batch',async t=>{
   const dir=await mkdtemp(path.join(os.tmpdir(),'hs-lexical-history-')),db=await new HistoryStore(path.join(dir,'archive.duckdb')).init();
   t.after(async()=>{await db.close();await rm(dir,{recursive:true,force:true});});
@@ -115,9 +169,15 @@ test('local History candidates include inflections, synonyms and an older best m
   const ranked=await db.agentSearch(access,{query:'deploying policy',limit:3,shortlist:true,expansions:['deploy']});
   assert.equal(ranked.coverage.mode,'recent keyword + best keyword candidates');assert.equal(ranked.rows[0].record_id,'old-deployment');assert.equal(ranked.coverage.recentCandidates,3);
   const synonym=await db.agentSearch(access,{query:'CR',limit:3,shortlist:true,expansions:['code review']});assert.deepEqual(synonym.rows.map(r=>r.record_id),['old-deployment']);
-  await assert.rejects(db.agentSearch(access,{query:'policy',expansions:Array(13).fill('term')}),/bounded/);
+  await assert.rejects(db.agentSearch(access,{query:'policy',expansions:Array(25).fill('term')}),/bounded/);
   await assert.rejects(db.agentSearch(access,{query:'policy',expansions:['x']}),/bounded/);
   const plane={root:dir,history:db,data:{contextSettings:{},agentNotebooks:{}},collaboration:{allowed:()=>true,data:{memory:[]}},work:{list:()=>[]}};
   const result=await new WorkingMemory(plane).search({id:'qa',project:'pack'},{query:'deploying policy',scope:'history',limit:3});
   assert.equal(result.matches[0].source.recordId,'old-deployment','BM25 ranks the older, more specific record first');assert.equal(result.ranking.status,'local');assert.equal(result.historyCoverage.keywordCandidates,7);
+  // An alternative given for an idea reaches an older record that shares no word with the question.
+  const memory=new WorkingMemory(plane),agent={id:'qa',project:'pack'};
+  assert.equal((await memory.search(agent,{query:'release approval',scope:'history'},{agent:true})).matches.length,0);
+  const listed=await memory.search(agent,{query:'release approval',ideas:[['approval','code review','sign off']],scope:'history'},{agent:true});
+  assert.equal(listed.format,'list');assert.equal(listed.matches.length,1);assert.equal(listed.matches[0].historical,true);assert.match(listed.matches[0].snippet,/requires a code review/);
+  assert.deepEqual(Object.keys(listed.matches[0].open.source),['kind','entryId']);assert.match((await memory.readSource(agent,listed.matches[0].open)).text,/deployment policy requires a code review/);
 });
