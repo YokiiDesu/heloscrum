@@ -97,7 +97,7 @@ export const tourContexts = [
   ]},
   {id:'memory-search',when:'#pack-drawer:not([hidden]) [data-memory-form="search"]',title:'Search Memory',steps:[
     hint('Find The Context You Need','[data-memory-form="search"] [name="query"]',"Search for a decision, task, file, or earlier approach. Choose the agent and scope so you're searching the relevant accessible sources.","You can fill in the query without running a search."),
-    hint('Choose How Results Are Ranked','[data-memory-form="search"] [name="ranking"],[data-memory-form="search"] [name="scope"]',"Local only searches without an AI call. Use configured ranking follows the project's current search configuration.","A relevant result still needs to be checked against its source."),
+    hint('Choose How Results Are Ranked','[data-memory-form="search"] [name="ranking"],[data-memory-form="search"] [name="scope"]',"Local only searches without an AI call, ranking by word rarity with word forms, typos and your synonym list. Use configured ranking follows the project's current search configuration.","A relevant result still needs to be checked against its source."),
   ]},
   {id:'memory',when:'#pack-drawer:not([hidden]) .memory-tabs',title:'Project Memory',steps:[
     hint('Keep Useful Context Within Reach','.memory-tabs',"Agent notebooks hold working notes. Shared decisions hold agreements for the project. Search helps you find earlier context.","Open a notebook or Search to see the tools available there."),

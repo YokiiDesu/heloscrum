@@ -56,6 +56,8 @@ full plan history. Human board/API operations retain their full detail responses
 `memory_search` looks up exact identifiers/paths/hashes directly and retrieves passages across the
 agent's notebook, permitted shared memory, accessible tasks and its archived context.
 Results include source identifiers, revisions, offsets, and retrieval instructions.
+A local search called by an agent returns a compact list of snippets to choose
+from; see [Local search](#local-search).
 It also searches durable History: shared memory revisions, the requesting agent's
 own transcripts and messages, and currently accessible plan records. It never
 searches another agent's private transcript or notebook. History is marked as
@@ -80,7 +82,8 @@ the immutable History version, a revision number when present, `occurredAt` and
 `capturedAt`. Capture time is not substituted for an unknown event time. Shared
 Memory search also returns the note's update time alongside its revision.
 
-`memory_source_read` consumes the exact `source` and `offset` returned by search.
+`memory_source_read` consumes the exact `source` and `offset` returned by search,
+or the `open` value of a list match.
 Current notes and plans reject a mismatched revision; historical entries retain
 their archived version. `memory_read` without a key returns an index instead of all
 note bodies. With a key it returns one bounded text page; `sinceRevision` returns
@@ -96,8 +99,140 @@ Context → Add connection** and save its API key in the masked field. Saving se
 that connection under **Memory search**. The key is stored in the backend's private
 credential file, excluded from app state, exports, browser responses and logs.
 Embedding connections cannot run agents, summarize text or make Jev decisions.
-Select **Keywords only** to disable cloud retrieval. Existing Jev memory-ranking
+Select **Local search** to disable cloud retrieval. Existing Jev memory-ranking
 flags no longer trigger reranking; Jev's checkpoint decisions remain separate.
+
+## Local search
+
+Local search is a complete option, not only a fallback. It needs no connection,
+makes no AI or network call, and costs nothing per search. It is used when
+**Memory search** is set to **Local search**, when a search asks for
+`ranking: "local"`, and when the embedding service is unavailable.
+
+| Technique | What it does |
+| --- | --- |
+| BM25 scoring | A word that few notes contain counts for more than one most notes contain. Repeating a word has diminishing value, and a long passage gains nothing from its length. |
+| Stemming | `deploy`, `deploying` and `deployment` match each other. Identifiers, numbers, hashes and non-English words are compared as written. |
+| Typo correction | A query word that appears nowhere in the searched text is matched to written words one edit away (two for words of eight letters or more) that share most of its character trigrams. A word that does appear is never rewritten. |
+| Synonym list | You decide which terms mean the same thing. |
+| Co-occurrence (LSA) | Learns from the searched text which words are used together, and adds passages that share no query word. |
+
+Passages are 950-character windows, as before. The best passage of each source is
+returned. Everything the earlier substring matcher found is still found: a query
+word inside a longer word, and the parts of a `camelCase` identifier, match at a
+lower weight than the written word. The whole query appearing verbatim doubles a
+passage's score. Exact IDs, paths and hashes stay pinned first.
+
+### Synonym list
+
+Create `.heloscrum/search-synonyms.txt` in the folder HeloScrum runs from. One
+group per line; `#` starts a comment.
+
+```text
+creds, credentials          # each term finds the others
+k8s, kubernetes, kube
+CR => code review           # one direction: CR finds "code review", not the reverse
+```
+
+Phrases of up to five words match only when their words appear together and in
+order. The typed word always outranks its synonym. The file is reread when it
+changes; no restart is needed. It is limited to 64 KiB and 400 groups. Lines that
+cannot be used are counted in `ranking.lexical.synonymFile.ignoredLines`; a
+missing, oversized or unreadable file means no synonyms and never fails a search.
+The list applies to every project served by this backend.
+
+### Key ideas
+
+Local search matches words, not meaning, so the searcher can say what it means in
+more than one way. `memory_search` accepts `ideas`: up to four key ideas of the
+question, each written as the word the searcher would use, followed by one to
+three other words or short phrases a note might use instead.
+
+```json
+{"query": "refund for a cancelled booking",
+ "ideas": [["refund", "reimburse", "give back"], ["booking", "reservation"]]}
+```
+
+Each alternative satisfies every query word its idea covers, so
+`["task board", "kanban"]` lets a note that says "kanban" answer both words. An
+alternative counts for half of the word as asked, which therefore always ranks
+first, and a phrase alternative matches only when its words appear together and
+in order. A term is at most 40 characters. Malformed ideas are rejected, not
+ignored. Alternatives also widen which History records are candidates.
+
+Ideas cost the searcher a few words and the engine no extra pass. They only
+affect local ranking; when embeddings rank a search they inform the keyword
+fallback alone.
+
+### Compact result list
+
+Local ranking orders passages by their words. The reader understands meaning,
+so it is the better judge of which passage answers the question. A local search
+called by an agent therefore returns `format: "list"` by default: up to 12
+matches in rank order (`limit` up to 20), each with
+
+- `snippet`: at most about 220 characters, cut where the most asked-for words meet;
+- flags when they apply: `exact`, `related`, `status` (when not active), `stale`,
+  `historical`, and the date `at`;
+- `open`: the input for `memory_source_read`, which returns the passage.
+
+The agent chooses by meaning and opens the one or two matches that fit. `open`
+carries only what is needed to find the source again. A changed notebook, shared
+note or plan still fails its revision check, and History entries are immutable.
+
+`format: "passages"` returns up to eight full passages instead. That remains the
+result for the app's **Memory → Search**, for searches ranked with embeddings,
+and for a question that names an ID, path, hash or key exactly, because that is
+a lookup rather than a search.
+
+
+LSA has nothing to learn from a handful of notes, so it only runs when a search
+covers between 150 and 4,000 passages with at least 200 recurring words. Below
+that it is skipped and the reason is reported. It runs only for searches that
+stay local. A passage found this way is marked `related: true`, scores below a
+passage that contains every query word once, and may be off topic: it is a lead
+to inspect, not evidence that the note answers the question. The model is
+computed from the authorized batch alone, with a fixed seed, so the same batch
+and query give the same order; it is kept in memory for the two most recent
+batches and never written to disk.
+
+### Receipts and limits
+
+`ranking.lexical` reports `similarSpellings` and `synonyms` actually applied to the
+query, how many `ideas` were used, and the LSA status. `score` orders passages within one search; it is not a
+probability and is not comparable across searches, because word rarity depends
+on what was searched.
+
+Local History searches rank up to 40 of the best keyword candidates from the
+whole authorized archive together with the recent matching batch, so an older,
+more specific record can outrank recent ones. Word stems, synonyms and idea
+alternatives widen which History records are candidates. Typo correction and LSA apply only to the
+candidates already collected, so a misspelled word cannot by itself retrieve an
+older History record.
+
+To measure a change to these rules, run `node scripts/evaluate-lexical-search.mjs`.
+It uses each documentation heading as a query for its own section, with the
+heading removed. Key ideas come from `test/fixtures/lexical-search-ideas.json`,
+written by a model that was shown only the headings. On this repository's
+documentation when this was written (145 queries, 143 of them with key ideas):
+
+| Scorer | Right section first | In the first six | In the list of twelve | Found at all |
+| --- | --- | --- | --- | --- |
+| Earlier substring count | 0.16 | 0.46 | 0.58 | 0.83 |
+| BM25 with stemming | 0.21 | 0.60 | 0.72 | 0.89 |
+| With LSA | 0.26 | 0.64 | 0.73 | 0.91 |
+| With LSA and key ideas | 0.31 | 0.64 | 0.75 | 0.97 |
+
+Headings are terse and written by the same authors as the text, so treat the
+comparison as a regression check, not a forecast for your notes.
+
+The script cannot measure the reader's choice, because that needs a model. In a
+one-off test on 2026-12-17, a model shown only the query and twelve shuffled
+snippets chose the right section first for 56% of 72 queries, against 31% for
+the engine's own order, and within three choices for 69% against 44%. The right
+section was among the twelve for 75% of them.
+
+## Semantic search
 
 The default semantic path uses `voyage-context-4`, 512-dimensional float vectors.
 It embeds paragraph/line-aware, non-overlapping chunks of up to 950 characters,
@@ -171,7 +306,7 @@ History reranking receipts retain the query, candidate identities/ranges and ran
 hash, requested/reported models and raw indexed scores. A malformed response keeps
 its reported token usage separate from whether its scores passed validation.
 
-Embedding failures fall back to keyword results. Reranking service, timeout, audit,
+Embedding failures fall back to local search. Reranking service, timeout, audit,
 validation or budget failures retain the existing embedding results and report the
 reason; they do not discard otherwise successful retrieval. Calls are not retried
 automatically; a service failure applies a 60-second cooldown. Use

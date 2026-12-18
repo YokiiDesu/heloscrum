@@ -144,3 +144,13 @@ test('query echo masking is private to ranking; exact reads, local search and re
   const count=calls.length,local=await plane.notebooks.search(task,{query:'reservation returned',scope:'history',ranking:'local',limit:3});assert(local.matches.some(r=>r.text===text));assert.equal(calls.length,count);
   const exact=await plane.notebooks.search(task,{query:'request',scope:'history'});assert.equal(exact.matches[0].text,text);assert.equal(calls.length,count);
 });
+test('agent searches keep full passages with embeddings and fall back to a compact local list',async t=>{
+  const {plane,task}=await fixture(t);plane.collaboration.data.memory.push({project:task.project,key:'refund-policy',revision:1,text:'The reservation is returned when a print is cancelled.',at:'2026-01-01T00:00:00.000Z'});
+  const embedded=await plane.notebooks.search(task,{query:'How do we give the material back?',scope:'shared'},{agent:true});
+  assert.equal(embedded.ranking.status,'embedded');assert.equal(embedded.format,'passages');assert.equal(embedded.matches[0].text,'The reservation is returned when a print is cancelled.');
+  const asked=await plane.notebooks.search(task,{query:'How do we give the material back?',scope:'shared',format:'list'},{agent:true});
+  assert.equal(asked.format,'list');assert.equal(asked.matches[0].snippet,'The reservation is returned when a print is cancelled.');assert.deepEqual(asked.matches[0].open,{source:{kind:'shared',key:'refund-policy',revision:1}});
+  plane.ai.client.fetcher=async()=>new Response('',{status:503});
+  const fallback=await plane.notebooks.search(task,{query:'reservation rules',scope:'shared'},{agent:true});
+  assert.equal(fallback.ranking.status,'fallback');assert.equal(fallback.format,'list');assert.match(fallback.matches[0].snippet,/reservation is returned/);assert.equal(fallback.ranking.lexical.scoring,'bm25');
+});
